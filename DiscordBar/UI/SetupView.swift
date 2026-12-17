@@ -5,12 +5,13 @@ struct SetupView: View {
     @Environment(AppState.self) private var state
     @State private var clientID = ""
     @State private var secret = ""
+    @State private var hasSavedSecret = false
     private let redirectURI = AuthManager.redirectURI
     private let portalURL = URL(string: "https://discord.com/developers/applications")
 
     private var canSubmit: Bool {
         Credentials.isValidClientID(clientID.trimmingCharacters(in: .whitespaces))
-            && !secret.trimmingCharacters(in: .whitespaces).isEmpty
+            && (hasSavedSecret || !secret.trimmingCharacters(in: .whitespaces).isEmpty)
     }
 
     var body: some View {
@@ -37,7 +38,7 @@ struct SetupView: View {
             .padding(.vertical, 4)
 
             TextField("Client ID", text: $clientID).textFieldStyle(.roundedBorder)
-            SecureField("Client Secret", text: $secret).textFieldStyle(.roundedBorder)
+            SecureField(hasSavedSecret ? "Client Secret (saved, leave empty to keep)" : "Client Secret", text: $secret).textFieldStyle(.roundedBorder)
             Button("Connect") {
                 let id = clientID, s = secret
                 secret = ""
@@ -53,7 +54,7 @@ struct SetupView: View {
         }
         .padding(12)
         .frame(width: 320, alignment: .leading)
-        .onAppear { clientID = state.clientID }
+        .onAppear { clientID = state.clientID; hasSavedSecret = state.hasSavedSecret }
     }
 
     private func step(_ n: Int, _ text: String) -> some View {

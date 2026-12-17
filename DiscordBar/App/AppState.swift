@@ -50,15 +50,20 @@ final class AppState {
         await start()
     }
 
+    var hasSavedSecret: Bool { auth.hasSecret }
+
+    /// An empty `secret` keeps the secret already in the Keychain.
     func completeSetup(clientID newID: String, secret: String) async {
         let id = newID.trimmingCharacters(in: .whitespacesAndNewlines)
         let secret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Credentials.isValidClientID(id), !secret.isEmpty else { return }
-        do {
-            try auth.keychain.setString(secret, account: AuthManager.secretAccount)
-        } catch {
-            model.disconnected(.error(error.localizedDescription))
-            return
+        guard Credentials.isValidClientID(id), !secret.isEmpty || auth.hasSecret else { return }
+        if !secret.isEmpty {
+            do {
+                try auth.keychain.setString(secret, account: AuthManager.secretAccount)
+            } catch {
+                model.disconnected(.error(error.localizedDescription))
+                return
+            }
         }
         clientID = id
         UserDefaults.standard.set(id, forKey: "clientID")
