@@ -5,8 +5,11 @@ struct DiscordBarApp: App {
     @State private var state = AppState()
 
     var body: some Scene {
-        MenuBarExtra("DiscordBar", systemImage: "bubble.left.fill") {
+        MenuBarExtra {
             SpikeView().environment(state)
+        } label: {
+            MenuBarIcon(state: state.connection)
+                .task { await state.startIfConfigured() }
         }
         .menuBarExtraStyle(.window)
     }

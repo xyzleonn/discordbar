@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Single source of truth for the UI. Views render only; they never touch RPC.
+/// What the menu bar UI shows. Derived from `SessionModel`.
 enum ConnectionState: Equatable {
     case notConfigured
     case discordNotRunning
@@ -11,46 +11,91 @@ enum ConnectionState: Equatable {
     case error(String)
 }
 
+/// Single source of truth for the UI. Views render only; they never touch RPC.
 @Observable
 @MainActor
 final class AppState {
-    var connection: ConnectionState = .notConfigured
+    private(set) var model = SessionModel()
+    var connection: ConnectionState { model.state }
 
-    // Phase 1 spike (temporary, replaced by SetupView in phase 5)
+    // Phase 1 spike panel inputs (replaced by SetupView in phase 5)
     var clientID: String = UserDefaults.standard.string(forKey: "clientID") ?? "123456789012345678" {
         didSet { UserDefaults.standard.set(clientID, forKey: "clientID") }
     }
-    var spikeLog: [String] = []
-    var spikeRunning = false
+    var log: [String] = []
+    private(set) var isConnecting = false
+
     @ObservationIgnored private let rpc = RPCClient()
     @ObservationIgnored private let auth = AuthManager()
+    @ObservationIgnored private var eventTask: Task<Void, Never>?
 
     func saveSecret(_ secret: String) {
         do {
             try auth.keychain.setString(secret, account: AuthManager.secretAccount)
-            spikeLog.append("Secret saved to Keychain")
+            log.append("Secret saved to Keychain")
         } catch {
-            spikeLog.append("Keychain: \(error.localizedDescription)")
+            log.append("Keychain: \(error.localizedDescription)")
         }
     }
 
-    func runSpike() async {
-        guard !spikeRunning else { return }
-        spikeRunning = true
-        defer { spikeRunning = false }
-        spikeLog = []
+    /// Auto-connect on launch when we already hold tokens (no dialog needed).
+    func startIfConfigured() async {
+        guard auth.loadTokens() != nil else { return }
+        await start()
+    }
+
+    func start() async {
+        guard !isConnecting else { return }
+        isConnecting = true
+        defer { isConnecting = false }
+        log = []
+        model.phase = .authorizing
         do {
-            spikeLog.append("Connecting…")
             try await rpc.connect(clientID: clientID)
-            spikeLog.append("READY received")
             let name = try await auth.authenticate(rpc: rpc, clientID: clientID) { line in
-                Task { @MainActor in self.spikeLog.append(line) }
+                Task { @MainActor in self.log.append(line) }
             }
-            spikeLog.append("Authenticated as \(name)")
-            let vs: VoiceSettings = try await rpc.request("GET_VOICE_SETTINGS", args: EmptyArgs(), as: VoiceSettings.self)
-            spikeLog.append("Voice settings: mute=\(vs.mute.map(String.init) ?? "?") deaf=\(vs.deaf.map(String.init) ?? "?")")
+            log.append("Authenticated as \(name)")
+            eventTask?.cancel()
+            let events = rpc.events
+            eventTask = Task { [weak self] in
+                for await event in events { await self?.handle(event) }
+            }
+            try await rpc.subscribe(RPCEventName.voiceSettingsUpdate)
+            try await rpc.subscribe(RPCEventName.voiceChannelSelect)
+            model.phase = .connected
+            try await refreshVoiceSettings()
+            try await refreshChannel()
+        } catch SocketError.noSocketFound {
+            model.disconnected(.discordNotRunning)
         } catch {
-            spikeLog.append("Error: \(error.localizedDescription)")
+            log.append("Error: \(error.localizedDescription)")
+            model.disconnected(.error(error.localizedDescription))
         }
+    }
+
+    // MARK: Events
+
+    private func handle(_ event: RPCEvent) async {
+        switch event.name {
+        case RPCEventName.voiceSettingsUpdate:
+            if let settings = try? RPCCoding.decoder.decode(RPCMessage<VoiceSettings>.self, from: event.raw).data {
+                model.apply(settings)
+            }
+        case RPCEventName.voiceChannelSelect:
+            try? await refreshChannel()
+        default:
+            break // unknown events are ignored
+        }
+    }
+
+    private func refreshVoiceSettings() async throws {
+        let settings: VoiceSettings = try await rpc.request("GET_VOICE_SETTINGS", args: EmptyArgs(), as: VoiceSettings.self)
+        model.apply(settings)
+    }
+
+    private func refreshChannel() async throws {
+        let channel = try await rpc.requestOptional("GET_SELECTED_VOICE_CHANNEL", args: EmptyArgs(), as: ChannelInfo.self)
+        model.setChannel(channel)
     }
 }

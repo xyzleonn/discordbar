@@ -26,6 +26,16 @@ struct RPCRequest<Args: Encodable>: Encodable {
     let cmd: String
     let args: Args
     let nonce: String
+    var evt: String?
+}
+
+enum RPCCoding {
+    static let encoder: JSONEncoder = {
+        let e = JSONEncoder(); e.keyEncodingStrategy = .convertToSnakeCase; return e
+    }()
+    static let decoder: JSONDecoder = {
+        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase; return d
+    }()
 }
 
 struct EmptyArgs: Encodable {}
@@ -73,4 +83,19 @@ struct AuthenticateData: Decodable {
 struct VoiceSettings: Decodable, Equatable {
     var mute: Bool?
     var deaf: Bool?
+}
+
+struct SubscribeData: Decodable { let evt: String }
+
+/// Subset of the Get Channel response. Voice channels and DMs both fit.
+struct ChannelInfo: Decodable, Equatable {
+    let id: String
+    let name: String?
+    let type: Int?
+}
+
+/// Names the events we subscribe to.
+enum RPCEventName {
+    static let voiceSettingsUpdate = "VOICE_SETTINGS_UPDATE"
+    static let voiceChannelSelect = "VOICE_CHANNEL_SELECT"
 }

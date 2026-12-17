@@ -49,12 +49,23 @@ actor RPCClient {
         failAll(RPCError.notConnected)
     }
 
+    /// Sends a command and decodes `data`. Throws if Discord returns no data.
     func request<A: Encodable, R: Decodable>(
         _ cmd: String, args: A, as type: R.Type, timeout: Duration = .seconds(10)
     ) async throws -> R {
+        guard let value = try await requestOptional(cmd, args: args, as: type, timeout: timeout) else {
+            throw RPCError.decoding("\(cmd) returned no data")
+        }
+        return value
+    }
+
+    /// Like `request`, but `data: null` (e.g. not in a voice channel) yields nil.
+    func requestOptional<A: Encodable, R: Decodable>(
+        _ cmd: String, evt: String? = nil, args: A, as type: R.Type, timeout: Duration = .seconds(10)
+    ) async throws -> R? {
         guard let conn = connection else { throw RPCError.notConnected }
         let nonce = UUID().uuidString
-        let payload = try Self.encoder.encode(RPCRequest(cmd: cmd, args: args, nonce: nonce))
+        let payload = try Self.encoder.encode(RPCRequest(cmd: cmd, args: args, nonce: nonce, evt: evt))
         let data: Data = try await withCheckedThrowingContinuation { cont in
             pending[nonce] = cont
             do {
@@ -68,20 +79,21 @@ actor RPCClient {
                 await self?.requestTimeout(nonce)
             }
         }
-        guard let value = try Self.decoder.decode(RPCMessage<R>.self, from: data).data else {
-            throw RPCError.decoding("\(cmd) returned no data")
+        do {
+            return try Self.decoder.decode(RPCMessage<R>.self, from: data).data
+        } catch {
+            throw RPCError.decoding("\(cmd): \(error.localizedDescription)")
         }
-        return value
+    }
+
+    func subscribe(_ event: String) async throws {
+        _ = try await requestOptional("SUBSCRIBE", evt: event, args: EmptyArgs(), as: SubscribeData.self)
     }
 
     // MARK: Internals
 
-    private static let encoder: JSONEncoder = {
-        let e = JSONEncoder(); e.keyEncodingStrategy = .convertToSnakeCase; return e
-    }()
-    private static let decoder: JSONDecoder = {
-        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase; return d
-    }()
+    private static var encoder: JSONEncoder { RPCCoding.encoder }
+    private static var decoder: JSONDecoder { RPCCoding.decoder }
 
     private func handle(_ frame: Frame, from conn: SocketConnection) {
         guard conn === connection else { return }
