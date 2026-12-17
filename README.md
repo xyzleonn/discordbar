@@ -1,67 +1,101 @@
-# DiscordBar
+<div align="center">
 
-A small native macOS menu bar app that controls your running Discord desktop client through Discord's official local RPC (IPC) API.
+<img src="docs/img/banner.png" alt="DiscordBar: dein Discord-Call in der Menüleiste" width="1000">
 
-- **Idle:** glyph in the menu bar; click for your latest pings.
-- **In a call:** the icon shows live muted / unmuted / deafened; click for Mute, Deafen and Quit Call.
-- Discord keeps running normally in the background.
+[**Selbst bauen ↓**](#bauen)
 
-Swift, SwiftUI (`MenuBarExtra`), macOS 14+, no third-party dependencies, no telemetry.
+<p>
+  <img src="https://img.shields.io/badge/Swift-0e1521?style=flat-square&logo=swift&logoColor=white" alt="Swift">
+  <img src="https://img.shields.io/badge/SwiftUI-0e1521?style=flat-square&logo=swift&logoColor=white" alt="SwiftUI">
+  <img src="https://img.shields.io/badge/Discord_RPC-0e1521?style=flat-square&logo=discord&logoColor=white" alt="Discord RPC">
+  <img src="https://img.shields.io/badge/macOS_14+-0e1521?style=flat-square&logo=apple&logoColor=white" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/License-MIT-0e1521?style=flat-square" alt="MIT">
+</p>
 
-## Rules this app follows
-- Only the official local RPC with **your own** Developer App. No user token, selfbot, client modding or scraping.
-- Client secret and tokens live in the macOS Keychain only: never in code, logs, UserDefaults or git.
-- Network is used only for Discord's OAuth token endpoint.
+</div>
 
-## Setup
-1. Open the [Developer Portal](https://discord.com/developers/applications) and create a **New Application**.
-2. OAuth2 → Redirects: add `http://localhost` and save.
-3. Copy the **Application ID** (General Information) and **Reset Secret** (OAuth2).
-4. Start DiscordBar and paste both into the setup screen. Use the account that owns the app.
-5. Approve the dialog Discord shows once.
+Eine kleine Menüleisten-App für den Discord-Desktop-Client. Sie spricht über Discords offizielle lokale
+RPC-Schnittstelle mit dem laufenden Client, mit deiner eigenen Developer-App. Discord läuft dabei ganz normal im
+Hintergrund.
 
-The scopes `rpc`, `rpc.voice.read`, `rpc.voice.write`, `rpc.notifications.read` are restricted by Discord. They work for the owner of the app (and members of its tester list, up to 50). Other people cannot use your app.
+- **Im Leerlauf** zeigt das Icon ein schlichtes Chat-Glyph. Ein Klick öffnet die letzten Pings.
+- **Im Call** zeigt das Icon live, ob du stumm, hörbar oder taub geschaltet bist. Ein Klick öffnet Channel,
+  Call-Dauer, Mute, Deafen und Quit Call.
+- **Beide Richtungen:** Schaltest du in Discord selbst stumm, ändert sich das Icon sofort.
+- **Läuft allein weiter:** Discord beenden, neu starten oder den Mac schlafen legen verbindet die App
+  automatisch neu, ohne dauernd nachzufragen.
 
-## Build
-Needs Xcode 16+ (developed with Xcode 27).
+## Bauen
+
+Du brauchst macOS 14 oder neuer und Xcode 16 oder neuer. Es gibt keine Abhängigkeiten.
 
 ```bash
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer   # if xcode-select points at the Command Line Tools
+git clone https://github.com/xyzleonn/discordbar.git
+cd discordbar
 xcodebuild -project DiscordBar.xcodeproj -scheme DiscordBar -derivedDataPath build build
 open build/Build/Products/Debug/DiscordBar.app
-xcodebuild -project DiscordBar.xcodeproj -scheme DiscordBar -derivedDataPath build test
 ```
 
-## Architecture
+Zeigt `xcode-select` auf die Command Line Tools, setz vorher
+`export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. Die Tests laufen mit `xcodebuild … test`.
+Die App ist nicht signiert oder notarisiert, es gibt also keinen fertigen Download.
+
+## Einrichten
+
+Beim ersten Start führt dich die App durch die Schritte:
+
+1. Im [Developer Portal](https://discord.com/developers/applications) eine **New Application** anlegen.
+2. Unter OAuth2 → Redirects `http://localhost` eintragen und speichern.
+3. Die **Application ID** kopieren und unter OAuth2 ein **Secret** erzeugen.
+4. Beides im Setup-Fenster der App einfügen und den Dialog bestätigen, den Discord einmal zeigt.
+
+Die benötigten Scopes (`rpc`, `rpc.voice.read`, `rpc.voice.write`, `rpc.notifications.read`) sind bei Discord
+eingeschränkt. Sie funktionieren für den Besitzer der App und für bis zu 50 eingetragene Tester. Eine fremde
+Person kann deine App nicht benutzen.
+
+## Datenschutz und Sicherheit
+
+- Nur Discords **offizielle** lokale RPC-Schnittstelle mit deiner eigenen App. Kein User-Token, kein Selfbot, kein
+  Client-Modding, kein Scraping.
+- Client Secret, Access Token und Refresh Token liegen **nur im macOS-Schlüsselbund**. Nie im Code, in Logs, in
+  `UserDefaults` oder in Git.
+- Keine Telemetrie. Das Netzwerk wird nur für Discords OAuth-Endpunkt gebraucht, um den Login-Code gegen ein
+  Token zu tauschen und es zu erneuern.
+- Pings liegen nur im Arbeitsspeicher (höchstens 50) und gehen beim Beenden verloren.
+- „Account trennen“ in den Einstellungen löscht Secret und Tokens aus dem Schlüsselbund. Die Freigabe bei Discord
+  bleibt bestehen, widerrufen kannst du sie unter Benutzereinstellungen → Autorisierte Apps.
+
+## Wie es gebaut ist
+
+```text
+IPC/       SocketConnection, FrameCodec     Unix-Socket und Framing, ohne Polling
+Discord/   RPCClient, AuthManager, Models   typisierter Client, OAuth mit Token-Erneuerung
+App/       AppState, SessionModel           eine Quelle der Wahrheit, reine Zustandsmaschine
+Services/  KeychainStore, PingStore, …      Schlüsselbund, Pings, Backoff, Autostart
+UI/        nur Ansichten, kennen kein RPC
 ```
-IPC/      SocketConnection, FrameCodec   unix socket, framing, no polling
-Discord/  RPCClient, AuthManager, Models typed client, OAuth + token refresh
-App/      AppState, SessionModel         single source of truth, pure state machine
-Services/ KeychainStore, PingStore, Backoff, LaunchAtLogin
-UI/       views only, no RPC knowledge
-```
-States: `notConfigured`, `discordNotRunning`, `authorizing`, `idle`, `inVoice(channel, mute, deaf)`, `error`.
-Reconnect uses exponential backoff (1 s up to 30 s) and also reacts to Discord launching and to the Mac waking from sleep.
 
-## Known limitations
-- **Pings need Discord to raise a notification.** Under *Do Not Disturb*, in muted channels, or with that chat open and focused, Discord sends no `NOTIFICATION_CREATE`, so nothing shows up here. There is no history from before the app started.
-- **Voice settings lock.** Discord lets only one RPC app change voice settings. After DiscordBar changes mute/deafen, other RPC apps lose that ability, and Discord may restore the previous settings when DiscordBar disconnects.
-- **Unsigned dev builds are slow on the Keychain.** Without a stable code signature the first Keychain read after each launch can take several seconds, and macOS may ask for permission after every rebuild. A stable signature (Apple ID team in Xcode, or a local code-signing certificate) avoids this.
-- Launch at Login may not register for unsigned builds.
-- Disconnecting the account deletes local credentials; it does not revoke the grant at Discord (do that under User Settings → Authorized Apps).
+Zustände: `notConfigured`, `discordNotRunning`, `authorizing`, `idle`, `inVoice` und `error`. Die
+Wiederverbindung wartet mit Backoff von 1 bis 30 Sekunden, reagiert aber sofort, wenn Discord startet oder der Mac
+aufwacht. Im Leerlauf liegt die CPU bei etwa 0 %.
 
-## Manual test checklist
-- [ ] Join a call: icon switches to the microphone, menu shows channel and timer
-- [ ] Mute and Deafen from the app; the icon follows
-- [ ] Mute in Discord itself; the icon updates immediately
-- [ ] Switch channel: name updates, timer restarts
-- [ ] Quit Call from the app and from Discord
-- [ ] Quit Discord, start it again: reconnects without a click
-- [ ] Put the Mac to sleep during a call, wake it: state recovers
-- [ ] Receive a DM (status Online, Discord in background): shows in the menu
-- [ ] Revoke the token (Authorized Apps): app asks to authorize again
-- [ ] Settings: previews on/off, Launch at Login, Disconnect Account
-- [ ] Idle CPU stays near 0 %
+## Grenzen
 
-## Not in v1
-Replying to messages, video/screenshare, volume sliders, global hotkeys, multiple accounts, Linux/Windows.
+- **Pings brauchen eine Discord-Benachrichtigung.** Bei „Nicht stören“, in stummen Channels oder wenn genau dieser
+  Chat offen ist, schickt Discord kein Ereignis. Einen Verlauf von vor dem App-Start gibt es nicht.
+- **Voice-Einstellungen sind exklusiv.** Ändert DiscordBar Mute oder Deafen, sperrt Discord das für andere
+  RPC-Apps und kann die vorigen Werte beim Trennen wiederherstellen.
+- **Unsignierte Builds sind beim Schlüsselbund langsam.** Ohne stabile Signatur dauert der erste Zugriff nach dem
+  Start einige Sekunden, und macOS fragt nach jedem Neubau erneut nach. Mit deinem Team in Xcode ist das weg.
+- „Beim Login starten“ klappt bei unsignierten Builds womöglich nicht.
+- Nicht in v1: Nachrichten beantworten, Video und Bildschirmfreigabe, Lautstärkeregler, globale Hotkeys, mehrere
+  Konten, Linux und Windows.
+
+## Disclaimer
+
+DiscordBar ist ein unabhängiges Projekt und steht in keiner Verbindung zu Discord Inc. Der Name Discord gehört
+seinem Inhaber, das Chat-Glyph ist eine eigene Zeichnung.
+
+## Lizenz
+
+[MIT](LICENSE)
