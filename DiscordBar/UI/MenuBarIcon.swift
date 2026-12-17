@@ -4,17 +4,27 @@ import SwiftUI
 struct MenuBarIcon: View {
     let state: ConnectionState
 
-    var body: some View {
-        Image(systemName: Self.symbol(for: state))
-            .accessibilityLabel(Self.label(for: state))
+    enum Glyph: Hashable {
+        case clyde(filled: Bool)
+        case system(String)
     }
 
-    nonisolated static func symbol(for state: ConnectionState) -> String {
+    var body: some View {
+        Group {
+            switch Self.glyph(for: state) {
+            case .clyde(let filled): Image(nsImage: ClydeGlyph.image(filled: filled))
+            case .system(let name): Image(systemName: name)
+            }
+        }
+        .accessibilityLabel(Self.label(for: state))
+    }
+
+    nonisolated static func glyph(for state: ConnectionState) -> Glyph {
         switch state {
-        case .idle, .authorizing: "bubble.left.fill"
-        case .notConfigured, .discordNotRunning, .error: "bubble.left"
-        case .inVoice(_, _, let deafened) where deafened: "headphones.slash"
-        case .inVoice(_, let muted, _): muted ? "mic.slash.fill" : "mic.fill"
+        case .idle, .authorizing: .clyde(filled: true)
+        case .notConfigured, .discordNotRunning, .error: .clyde(filled: false)
+        case .inVoice(_, _, let deafened) where deafened: .system("headphones.slash")
+        case .inVoice(_, let muted, _): .system(muted ? "mic.slash.fill" : "mic.fill")
         }
     }
 

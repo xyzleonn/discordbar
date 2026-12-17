@@ -49,12 +49,18 @@ struct AuthManager: Sendable {
 
     /// Returns the authenticated username. `log` receives non-secret progress lines.
     func authenticate(rpc: RPCClient, clientID: String, log: @Sendable (String) -> Void) async throws -> String {
-        if var tokens = loadTokens() {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let stored = loadTokens()
+        log("keychain read took \(start.duration(to: clock.now))")
+        if var tokens = stored {
             if tokens.expiresAt < Date().addingTimeInterval(60) {
                 log("Access token expired, refreshing")
                 tokens = try await refresh(tokens, clientID: clientID)
             }
             do {
+                let t = clock.now
+                defer { log("AUTHENTICATE took \(t.duration(to: clock.now))") }
                 return try await rpcAuthenticate(rpc, tokens.accessToken)
             } catch RPCError.server(let code, let message) {
                 log("Stored token rejected (\(code.map(String.init) ?? "?"): \(message)), re-authorizing")

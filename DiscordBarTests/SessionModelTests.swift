@@ -59,6 +59,6 @@ struct SessionModelTests {
             .inVoice(channel: "x", muted: true, deafened: false),
             .inVoice(channel: "x", muted: true, deafened: true),
         ]
-        #expect(Set(states.map(MenuBarIcon.symbol(for:))).count == states.count)
+        #expect(Set(states.map(MenuBarIcon.glyph(for:))).count == states.count)
     }
 }

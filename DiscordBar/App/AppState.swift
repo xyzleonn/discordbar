@@ -56,8 +56,11 @@ final class AppState {
     // MARK: Setup and account
 
     /// Auto-connect on launch when credentials exist.
-    func startIfConfigured() {
-        guard Credentials.isValidClientID(clientID), auth.hasSecret else {
+    func startIfConfigured() async {
+        // Keychain access can be slow, so keep it off the main thread.
+        let auth = self.auth
+        let hasSecret = await Task.detached { auth.hasSecret }.value
+        guard Credentials.isValidClientID(clientID), hasSecret else {
             model.phase = .notConfigured
             return
         }

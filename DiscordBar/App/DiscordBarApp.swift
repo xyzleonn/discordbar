@@ -9,7 +9,7 @@ struct DiscordBarApp: App {
             RootMenuView().environment(state)
         } label: {
             MenuBarIcon(state: state.connection)
-                .task { state.startIfConfigured() }
+                .task { await state.startIfConfigured() }
         }
         .menuBarExtraStyle(.window)
     }
