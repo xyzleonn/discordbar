@@ -1,6 +1,9 @@
 import AppKit
 import Foundation
 import Observation
+import OSLog
+
+private let logger = Logger(subsystem: "com.leon.DiscordBar", category: "state")
 
 /// What the menu bar UI shows. Derived from `SessionModel`.
 enum ConnectionState: Equatable {
@@ -45,7 +48,9 @@ final class AppState {
 
     /// Auto-connect on launch when we already hold tokens (no dialog needed).
     func startIfConfigured() async {
-        guard auth.loadTokens() != nil else { return }
+        let hasTokens = auth.loadTokens() != nil
+        logger.info("startIfConfigured hasTokens=\(hasTokens, privacy: .public)")
+        guard hasTokens else { return }
         await start()
     }
 
@@ -56,8 +61,11 @@ final class AppState {
         log = []
         model.phase = .authorizing
         do {
+            logger.info("connecting")
             try await rpc.connect(clientID: clientID)
+            logger.info("READY, authenticating")
             let name = try await auth.authenticate(rpc: rpc, clientID: clientID) { line in
+                logger.info("auth: \(line, privacy: .public)")
                 Task { @MainActor in self.log.append(line) }
             }
             log.append("Authenticated as \(name)")
@@ -66,6 +74,7 @@ final class AppState {
             eventTask = Task { [weak self] in
                 for await event in events { await self?.handle(event) }
             }
+            logger.info("authenticated, subscribing")
             try await rpc.subscribe(RPCEventName.voiceSettingsUpdate)
             try await rpc.subscribe(RPCEventName.voiceChannelSelect)
             do {
@@ -73,6 +82,7 @@ final class AppState {
             } catch {
                 // Pings are optional; voice control keeps working without them.
                 log.append("Pings unavailable: \(error.localizedDescription)")
+                logger.error("NOTIFICATION_CREATE subscribe failed: \(error.localizedDescription, privacy: .public)")
             }
             model.phase = .connected
             try await refreshVoiceSettings()
@@ -81,6 +91,7 @@ final class AppState {
             model.disconnected(.discordNotRunning)
         } catch {
             log.append("Error: \(error.localizedDescription)")
+            logger.error("start failed: \(error.localizedDescription, privacy: .public)")
             model.disconnected(.error(error.localizedDescription))
         }
     }
@@ -124,6 +135,7 @@ final class AppState {
     // MARK: Events
 
     private func handle(_ event: RPCEvent) async {
+        logger.info("event \(event.name, privacy: .public)")
         switch event.name {
         case RPCEventName.voiceSettingsUpdate:
             if let settings = try? RPCCoding.decoder.decode(RPCMessage<VoiceSettings>.self, from: event.raw).data {
@@ -135,6 +147,8 @@ final class AppState {
             if let data = try? RPCCoding.decoder.decode(RPCMessage<NotificationData>.self, from: event.raw).data,
                let ping = Ping(data) {
                 pings.add(ping)
+            } else {
+                logger.error("NOTIFICATION_CREATE could not be decoded")
             }
         default:
             break // unknown events are ignored
