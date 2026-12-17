@@ -21,67 +21,103 @@ enum ConnectionState: Equatable {
 final class AppState {
     private(set) var model = SessionModel()
     private(set) var pings = PingStore()
+    var connection: ConnectionState { model.state }
+
+    /// Not secret, so it may live in UserDefaults. The secret and tokens stay in the Keychain.
+    private(set) var clientID: String = UserDefaults.standard.string(forKey: "clientID") ?? ""
+    var showSettings = false
+    private(set) var actionError: String?
+    private(set) var launchAtLogin = LaunchAtLogin.isEnabled
+    private(set) var launchAtLoginError: String?
+    private(set) var isConnecting = false
+
     var showPingPreviews: Bool = UserDefaults.standard.object(forKey: "showPingPreviews") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showPingPreviews, forKey: "showPingPreviews") }
     }
-    var connection: ConnectionState { model.state }
-
-    // Phase 1 spike panel inputs (replaced by SetupView in phase 5)
-    var clientID: String = UserDefaults.standard.string(forKey: "clientID") ?? "123456789012345678" {
-        didSet { UserDefaults.standard.set(clientID, forKey: "clientID") }
-    }
-    var log: [String] = []
-    private(set) var isConnecting = false
 
     @ObservationIgnored private let rpc = RPCClient()
     @ObservationIgnored private let auth = AuthManager()
     @ObservationIgnored private var eventTask: Task<Void, Never>?
 
-    func saveSecret(_ secret: String) {
+    // MARK: Setup and account
+
+    /// Auto-connect on launch when credentials exist.
+    func startIfConfigured() async {
+        guard Credentials.isValidClientID(clientID), auth.hasSecret else {
+            model.phase = .notConfigured
+            return
+        }
+        await start()
+    }
+
+    func completeSetup(clientID newID: String, secret: String) async {
+        let id = newID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Credentials.isValidClientID(id), !secret.isEmpty else { return }
         do {
             try auth.keychain.setString(secret, account: AuthManager.secretAccount)
-            log.append("Secret saved to Keychain")
         } catch {
-            log.append("Keychain: \(error.localizedDescription)")
+            model.disconnected(.error(error.localizedDescription))
+            return
+        }
+        clientID = id
+        UserDefaults.standard.set(id, forKey: "clientID")
+        await start()
+    }
+
+    func editCredentials() {
+        model.disconnected(.notConfigured)
+    }
+
+    /// Deletes secret and tokens from the Keychain and drops the connection.
+    func disconnectAccount() async {
+        eventTask?.cancel()
+        await rpc.disconnect()
+        do {
+            try auth.disconnectAccount()
+            pings.clear()
+            showSettings = false
+            model.disconnected(.notConfigured)
+        } catch {
+            model.disconnected(.error("Could not clear Keychain: \(error.localizedDescription)"))
         }
     }
 
-    /// Auto-connect on launch when we already hold tokens (no dialog needed).
-    func startIfConfigured() async {
-        let hasTokens = auth.loadTokens() != nil
-        logger.info("startIfConfigured hasTokens=\(hasTokens, privacy: .public)")
-        guard hasTokens else { return }
-        await start()
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            try LaunchAtLogin.set(enabled)
+            launchAtLoginError = nil
+        } catch {
+            launchAtLoginError = error.localizedDescription
+        }
+        launchAtLogin = LaunchAtLogin.isEnabled
     }
+
+    // MARK: Connection
 
     func start() async {
         guard !isConnecting else { return }
         isConnecting = true
         defer { isConnecting = false }
-        log = []
-        model.phase = .authorizing
+        model.disconnected(.authorizing)
         do {
             logger.info("connecting")
             try await rpc.connect(clientID: clientID)
-            logger.info("READY, authenticating")
             let name = try await auth.authenticate(rpc: rpc, clientID: clientID) { line in
                 logger.info("auth: \(line, privacy: .public)")
-                Task { @MainActor in self.log.append(line) }
             }
-            log.append("Authenticated as \(name)")
+            logger.info("authenticated as \(name, privacy: .private)")
             eventTask?.cancel()
             let events = rpc.events
             eventTask = Task { [weak self] in
                 for await event in events { await self?.handle(event) }
             }
-            logger.info("authenticated, subscribing")
             try await rpc.subscribe(RPCEventName.voiceSettingsUpdate)
             try await rpc.subscribe(RPCEventName.voiceChannelSelect)
             do {
                 try await rpc.subscribe(RPCEventName.notificationCreate)
             } catch {
                 // Pings are optional; voice control keeps working without them.
-                log.append("Pings unavailable: \(error.localizedDescription)")
                 logger.error("NOTIFICATION_CREATE subscribe failed: \(error.localizedDescription, privacy: .public)")
             }
             model.phase = .connected
@@ -89,8 +125,9 @@ final class AppState {
             try await refreshChannel()
         } catch SocketError.noSocketFound {
             model.disconnected(.discordNotRunning)
+        } catch AuthError.missingSecret {
+            model.disconnected(.notConfigured)
         } catch {
-            log.append("Error: \(error.localizedDescription)")
             logger.error("start failed: \(error.localizedDescription, privacy: .public)")
             model.disconnected(.error(error.localizedDescription))
         }
@@ -129,13 +166,17 @@ final class AppState {
     }
 
     private func perform(_ what: String, _ action: () async throws -> Void) async {
-        do { try await action() } catch { log.append("\(what) failed: \(error.localizedDescription)") }
+        do {
+            try await action()
+            actionError = nil
+        } catch {
+            actionError = "\(what) failed: \(error.localizedDescription)"
+        }
     }
 
     // MARK: Events
 
     private func handle(_ event: RPCEvent) async {
-        logger.info("event \(event.name, privacy: .public)")
         switch event.name {
         case RPCEventName.voiceSettingsUpdate:
             if let settings = try? RPCCoding.decoder.decode(RPCMessage<VoiceSettings>.self, from: event.raw).data {
@@ -147,8 +188,6 @@ final class AppState {
             if let data = try? RPCCoding.decoder.decode(RPCMessage<NotificationData>.self, from: event.raw).data,
                let ping = Ping(data) {
                 pings.add(ping)
-            } else {
-                logger.error("NOTIFICATION_CREATE could not be decoded")
             }
         default:
             break // unknown events are ignored

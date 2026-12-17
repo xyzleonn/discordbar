@@ -32,6 +32,10 @@ struct VoiceMenuView: View {
                 }
             }
 
+            if let error = state.actionError {
+                Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 8)
+            }
+
             Divider()
 
             DisclosureGroup("Pings (\(state.pings.items.count))") {
@@ -44,6 +48,7 @@ struct VoiceMenuView: View {
             MenuRow(title: "Quit Call", systemImage: "phone.down.fill", destructive: true) {
                 Task { await state.leaveCall() }
             }
+            MenuRow(title: "Settings", systemImage: "gearshape") { state.showSettings = true }
             MenuRow(title: "Quit App", systemImage: "power") {
                 NSApplication.shared.terminate(nil)
             }

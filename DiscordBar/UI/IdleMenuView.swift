@@ -12,6 +12,7 @@ struct IdleMenuView: View {
                 MenuRow(title: "Clear", systemImage: "trash") { state.clearPings() }
             }
             MenuRow(title: "Open Discord", systemImage: "arrow.up.forward.app") { state.openDiscord() }
+            MenuRow(title: "Settings", systemImage: "gearshape") { state.showSettings = true }
             MenuRow(title: "Quit App", systemImage: "power") { NSApplication.shared.terminate(nil) }
         }
         .padding(8)

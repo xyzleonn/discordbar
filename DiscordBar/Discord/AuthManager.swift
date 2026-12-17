@@ -11,6 +11,13 @@ enum AuthError: Error, LocalizedError {
     }
 }
 
+enum Credentials {
+    /// Discord snowflake: digits only, 17-20 long.
+    static func isValidClientID(_ s: String) -> Bool {
+        (17...20).contains(s.count) && s.allSatisfy(\.isASCII) && s.allSatisfy(\.isNumber)
+    }
+}
+
 struct Tokens: Codable, Equatable {
     var accessToken: String
     var refreshToken: String
@@ -29,6 +36,10 @@ struct AuthManager: Sendable {
     func loadTokens() -> Tokens? {
         guard let data = try? keychain.get(account: Self.tokensAccount) else { return nil }
         return try? JSONDecoder().decode(Tokens.self, from: data)
+    }
+
+    var hasSecret: Bool {
+        ((try? keychain.getString(account: Self.secretAccount)) ?? nil)?.isEmpty == false
     }
 
     func disconnectAccount() throws {
