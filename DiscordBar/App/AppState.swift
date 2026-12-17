@@ -38,16 +38,30 @@ final class AppState {
     @ObservationIgnored private let rpc = RPCClient()
     @ObservationIgnored private let auth = AuthManager()
     @ObservationIgnored private var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var supervisorTask: Task<Void, Never>?
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
+    @ObservationIgnored private var connectionLost = false
+    @ObservationIgnored private var lostWaiter: CheckedContinuation<Void, Never>?
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+
+    init() {
+        Task { [weak self] in
+            await self?.rpc.setDisconnectHandler {
+                Task { @MainActor in self?.noteConnectionLost() }
+            }
+        }
+        observeSystemEvents()
+    }
 
     // MARK: Setup and account
 
     /// Auto-connect on launch when credentials exist.
-    func startIfConfigured() async {
+    func startIfConfigured() {
         guard Credentials.isValidClientID(clientID), auth.hasSecret else {
             model.phase = .notConfigured
             return
         }
-        await start()
+        connect()
     }
 
     var hasSavedSecret: Bool { auth.hasSecret }
@@ -67,15 +81,17 @@ final class AppState {
         }
         clientID = id
         UserDefaults.standard.set(id, forKey: "clientID")
-        await start()
+        connect()
     }
 
     func editCredentials() {
+        stopSupervisor()
         model.disconnected(.notConfigured)
     }
 
     /// Deletes secret and tokens from the Keychain and drops the connection.
     func disconnectAccount() async {
+        stopSupervisor()
         eventTask?.cancel()
         await rpc.disconnect()
         do {
@@ -100,48 +116,129 @@ final class AppState {
 
     // MARK: Connection
 
-    func start() async {
-        guard !isConnecting else { return }
-        isConnecting = true
-        defer { isConnecting = false }
-        model.disconnected(.authorizing)
-        do {
-            logger.info("connecting")
-            try await rpc.connect(clientID: clientID)
-            let name = try await auth.authenticate(rpc: rpc, clientID: clientID) { line in
-                logger.info("auth: \(line, privacy: .public)")
-            }
-            logger.info("authenticated as \(name, privacy: .private)")
-            eventTask?.cancel()
-            let events = rpc.events
-            eventTask = Task { [weak self] in
-                for await event in events { await self?.handle(event) }
-            }
-            try await rpc.subscribe(RPCEventName.voiceSettingsUpdate)
-            try await rpc.subscribe(RPCEventName.voiceChannelSelect)
+    /// (Re)starts the connection supervisor. Safe to call at any time.
+    func connect() {
+        stopSupervisor()
+        supervisorTask = Task { await self.supervise() }
+    }
+
+    private func stopSupervisor() {
+        supervisorTask?.cancel()
+        supervisorTask = nil
+        sleepTask?.cancel()
+        lostWaiter?.resume()
+        lostWaiter = nil
+    }
+
+    /// Connects, waits until the connection drops, then reconnects with backoff.
+    /// No polling: it sleeps on a timer or on the socket closing.
+    private func supervise() async {
+        var backoff = Backoff()
+        while !Task.isCancelled {
+            connectionLost = false
+            model.disconnected(.authorizing)
             do {
-                try await rpc.subscribe(RPCEventName.notificationCreate)
+                try await connectOnce()
+                backoff.reset()
+                await waitUntilLost()
+                logger.info("connection lost, reconnecting")
             } catch {
-                // Pings are optional; voice control keeps working without them.
-                logger.error("NOTIFICATION_CREATE subscribe failed: \(error.localizedDescription, privacy: .public)")
+                if Task.isCancelled { return }
+                logger.error("connect failed: \(error.localizedDescription, privacy: .public)")
+                switch RetryPolicy.decide(error) {
+                case .fatal(let phase):
+                    model.disconnected(phase)
+                    return
+                case .retry(let phase):
+                    model.disconnected(phase)
+                }
             }
-            model.phase = .connected
-            try await refreshVoiceSettings()
-            try await refreshChannel()
-        } catch SocketError.noSocketFound {
-            model.disconnected(.discordNotRunning)
-        } catch AuthError.missingSecret {
-            model.disconnected(.notConfigured)
-        } catch {
-            logger.error("start failed: \(error.localizedDescription, privacy: .public)")
-            model.disconnected(.error(error.localizedDescription))
+            if Task.isCancelled { return }
+            await sleep(backoff.next())
         }
     }
+
+    private func connectOnce() async throws {
+        logger.info("connecting")
+        try await rpc.connect(clientID: clientID)
+        let name = try await auth.authenticate(rpc: rpc, clientID: clientID) { line in
+            logger.info("auth: \(line, privacy: .public)")
+        }
+        logger.info("authenticated as \(name, privacy: .private)")
+        eventTask?.cancel()
+        let events = rpc.events
+        eventTask = Task { [weak self] in
+            for await event in events { await self?.handle(event) }
+        }
+        try await rpc.subscribe(RPCEventName.voiceSettingsUpdate)
+        try await rpc.subscribe(RPCEventName.voiceChannelSelect)
+        do {
+            try await rpc.subscribe(RPCEventName.notificationCreate)
+        } catch {
+            // Pings are optional; voice control keeps working without them.
+            logger.error("NOTIFICATION_CREATE subscribe failed: \(error.localizedDescription, privacy: .public)")
+        }
+        model.phase = .connected
+        try await refreshVoiceSettings()
+        try await refreshChannel()
+    }
+
+    private func noteConnectionLost() {
+        connectionLost = true
+        lostWaiter?.resume()
+        lostWaiter = nil
+    }
+
+    private func waitUntilLost() async {
+        if !connectionLost {
+            await withCheckedContinuation { lostWaiter = $0 }
+        }
+        connectionLost = false
+    }
+
+    private func sleep(_ seconds: TimeInterval) async {
+        let task = Task<Void, Never> { _ = try? await Task.sleep(for: .seconds(seconds)) }
+        sleepTask = task
+        await task.value
+        sleepTask = nil
+    }
+
+    // MARK: System events
+
+    private func observeSystemEvents() {
+        let nc = NSWorkspace.shared.notificationCenter
+        observers.append(nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.systemDidWake() }
+        })
+        observers.append(nc.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let id = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
+            MainActor.assumeIsolated { self?.applicationDidLaunch(bundleID: id) }
+        })
+    }
+
+    /// After sleep the socket is usually dead: drop it and reconnect now.
+    private func systemDidWake() {
+        guard supervisorTask != nil else { return }
+        logger.info("system woke")
+        noteConnectionLost()
+        sleepTask?.cancel()
+    }
+
+    /// Don't wait out the backoff when Discord starts. The socket needs a moment to appear.
+    private func applicationDidLaunch(bundleID: String?) {
+        guard bundleID == Self.discordBundleID, supervisorTask != nil, model.phase == .discordNotRunning else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            self?.sleepTask?.cancel()
+        }
+    }
+
+    private static let discordBundleID = "com.hnc.Discord"
 
     func clearPings() { pings.clear() }
 
     func openDiscord() {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.hnc.Discord") else { return }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.discordBundleID) else { return }
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }
 

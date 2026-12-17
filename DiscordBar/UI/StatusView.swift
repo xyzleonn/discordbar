@@ -16,12 +16,12 @@ struct StatusView: View {
                 Text("Discord isn't running").font(.headline)
                 Text("Start Discord and DiscordBar connects.").font(.callout).foregroundStyle(.secondary)
                 MenuRow(title: "Open Discord", systemImage: "arrow.up.forward.app") { state.openDiscord() }
-                MenuRow(title: "Retry", systemImage: "arrow.clockwise") { Task { await state.start() } }
+                MenuRow(title: "Retry", systemImage: "arrow.clockwise") { state.connect() }
             case .error(let message):
                 Text("Something went wrong").font(.headline)
                 Text(message).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                MenuRow(title: "Retry", systemImage: "arrow.clockwise") { Task { await state.start() } }
+                MenuRow(title: "Retry", systemImage: "arrow.clockwise") { state.connect() }
                 MenuRow(title: "Edit Credentials", systemImage: "key") { state.editCredentials() }
             default:
                 EmptyView()

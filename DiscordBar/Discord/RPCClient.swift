@@ -9,6 +9,7 @@ actor RPCClient {
     private var readTask: Task<Void, Never>?
     private var pending: [String: CheckedContinuation<Data, Error>] = [:]
     private var readyWaiter: CheckedContinuation<Void, Error>?
+    private var disconnectHandler: (@Sendable () -> Void)?
 
     init() {
         let (stream, cont) = AsyncStream.makeStream(of: RPCEvent.self)
@@ -17,6 +18,11 @@ actor RPCClient {
     }
 
     var isConnected: Bool { connection != nil }
+
+    /// Called when an active connection ends on its own (not after `disconnect()`).
+    func setDisconnectHandler(_ handler: @escaping @Sendable () -> Void) {
+        disconnectHandler = handler
+    }
 
     func connect(clientID: String) async throws {
         disconnect()
@@ -133,6 +139,7 @@ actor RPCClient {
         connection = nil
         conn.close()
         failAll(error ?? RPCError.closed(code: nil, message: nil))
+        disconnectHandler?()
     }
 
     private func failAll(_ error: Error) {
