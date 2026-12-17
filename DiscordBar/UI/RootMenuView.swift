@@ -8,6 +8,8 @@ struct RootMenuView: View {
         switch state.connection {
         case .inVoice(let channel, let muted, let deafened):
             VoiceMenuView(channel: channel, muted: muted, deafened: deafened)
+        case .idle:
+            IdleMenuView()
         default:
             SpikeView() // replaced by IdleMenuView / SetupView in phases 4-5
         }

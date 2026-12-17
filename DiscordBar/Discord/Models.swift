@@ -98,6 +98,7 @@ struct ChannelInfo: Decodable, Equatable {
 enum RPCEventName {
     static let voiceSettingsUpdate = "VOICE_SETTINGS_UPDATE"
     static let voiceChannelSelect = "VOICE_CHANNEL_SELECT"
+    static let notificationCreate = "NOTIFICATION_CREATE"
 }
 
 // MARK: Voice control commands
@@ -116,4 +117,18 @@ struct SelectVoiceChannelArgs: Encodable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         if let channelId { try c.encode(channelId, forKey: .channelId) } else { try c.encodeNil(forKey: .channelId) }
     }
+}
+
+// MARK: Notifications
+
+struct NotificationData: Decodable {
+    struct Message: Decodable {
+        struct Author: Decodable { let username: String?; let globalName: String? }
+        let id: String?
+        let author: Author?
+    }
+    let channelId: String?
+    let message: Message?
+    let title: String?
+    let body: String?
 }

@@ -34,6 +34,13 @@ struct VoiceMenuView: View {
 
             Divider()
 
+            DisclosureGroup("Pings (\(state.pings.items.count))") {
+                PingListView(limit: 5)
+            }
+            .padding(.horizontal, 8)
+
+            Divider()
+
             MenuRow(title: "Quit Call", systemImage: "phone.down.fill", destructive: true) {
                 Task { await state.leaveCall() }
             }

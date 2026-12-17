@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 
@@ -16,6 +17,10 @@ enum ConnectionState: Equatable {
 @MainActor
 final class AppState {
     private(set) var model = SessionModel()
+    private(set) var pings = PingStore()
+    var showPingPreviews: Bool = UserDefaults.standard.object(forKey: "showPingPreviews") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showPingPreviews, forKey: "showPingPreviews") }
+    }
     var connection: ConnectionState { model.state }
 
     // Phase 1 spike panel inputs (replaced by SetupView in phase 5)
@@ -63,6 +68,12 @@ final class AppState {
             }
             try await rpc.subscribe(RPCEventName.voiceSettingsUpdate)
             try await rpc.subscribe(RPCEventName.voiceChannelSelect)
+            do {
+                try await rpc.subscribe(RPCEventName.notificationCreate)
+            } catch {
+                // Pings are optional; voice control keeps working without them.
+                log.append("Pings unavailable: \(error.localizedDescription)")
+            }
             model.phase = .connected
             try await refreshVoiceSettings()
             try await refreshChannel()
@@ -72,6 +83,13 @@ final class AppState {
             log.append("Error: \(error.localizedDescription)")
             model.disconnected(.error(error.localizedDescription))
         }
+    }
+
+    func clearPings() { pings.clear() }
+
+    func openDiscord() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.hnc.Discord") else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }
 
     // MARK: Voice controls
@@ -113,6 +131,11 @@ final class AppState {
             }
         case RPCEventName.voiceChannelSelect:
             try? await refreshChannel()
+        case RPCEventName.notificationCreate:
+            if let data = try? RPCCoding.decoder.decode(RPCMessage<NotificationData>.self, from: event.raw).data,
+               let ping = Ping(data) {
+                pings.add(ping)
+            }
         default:
             break // unknown events are ignored
         }
