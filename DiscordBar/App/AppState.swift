@@ -74,6 +74,35 @@ final class AppState {
         }
     }
 
+    // MARK: Voice controls
+
+    var callStartedAt: Date? { model.callStartedAt }
+
+    func toggleMute() async {
+        await perform("Mute") { try await self.setVoice(VoiceSettingsArgs(mute: !self.model.muted)) }
+    }
+
+    func toggleDeafen() async {
+        await perform("Deafen") { try await self.setVoice(VoiceSettingsArgs(deaf: !self.model.deafened)) }
+    }
+
+    func leaveCall() async {
+        await perform("Quit call") {
+            _ = try await self.rpc.requestOptional(
+                "SELECT_VOICE_CHANNEL", args: SelectVoiceChannelArgs(channelId: nil), as: ChannelInfo.self)
+            self.model.setChannel(nil)
+        }
+    }
+
+    private func setVoice(_ args: VoiceSettingsArgs) async throws {
+        let settings: VoiceSettings = try await rpc.request("SET_VOICE_SETTINGS", args: args, as: VoiceSettings.self)
+        model.apply(settings)
+    }
+
+    private func perform(_ what: String, _ action: () async throws -> Void) async {
+        do { try await action() } catch { log.append("\(what) failed: \(error.localizedDescription)") }
+    }
+
     // MARK: Events
 
     private func handle(_ event: RPCEvent) async {

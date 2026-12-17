@@ -34,3 +34,21 @@ struct EventDecodingTests {
         #expect(obj["cmd"] as? String == "SUBSCRIBE")
     }
 }
+
+struct VoiceCommandEncodingTests {
+    private func object(_ v: some Encodable) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: RPCCoding.encoder.encode(v)) as? [String: Any])
+    }
+
+    @Test func hangUpEncodesExplicitNullChannel() throws {
+        let args = try object(SelectVoiceChannelArgs(channelId: nil))
+        #expect(args.keys.contains("channel_id"))
+        #expect(args["channel_id"] is NSNull)
+    }
+
+    @Test func voiceSettingsArgsSendOnlySetFields() throws {
+        let args = try object(VoiceSettingsArgs(mute: true))
+        #expect(args["mute"] as? Bool == true)
+        #expect(args["deaf"] == nil)
+    }
+}

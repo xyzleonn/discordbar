@@ -6,7 +6,7 @@ struct DiscordBarApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            SpikeView().environment(state)
+            RootMenuView().environment(state)
         } label: {
             MenuBarIcon(state: state.connection)
                 .task { await state.startIfConfigured() }

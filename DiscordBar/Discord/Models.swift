@@ -99,3 +99,21 @@ enum RPCEventName {
     static let voiceSettingsUpdate = "VOICE_SETTINGS_UPDATE"
     static let voiceChannelSelect = "VOICE_CHANNEL_SELECT"
 }
+
+// MARK: Voice control commands
+
+/// Only non-nil fields are sent; Discord updates just those.
+struct VoiceSettingsArgs: Encodable {
+    var mute: Bool?
+    var deaf: Bool?
+}
+
+/// `channel_id: null` hangs up, so the key must be encoded explicitly as null.
+struct SelectVoiceChannelArgs: Encodable {
+    var channelId: String?
+    enum CodingKeys: String, CodingKey { case channelId }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if let channelId { try c.encode(channelId, forKey: .channelId) } else { try c.encodeNil(forKey: .channelId) }
+    }
+}
