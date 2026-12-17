@@ -1,0 +1,76 @@
+import Foundation
+
+enum RPCError: Error, LocalizedError {
+    case notConnected
+    case timeout
+    case closed(code: Int?, message: String?)
+    case server(code: Int?, message: String)
+    case decoding(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notConnected: "Not connected to Discord"
+        case .timeout: "Discord did not answer in time"
+        case .closed(let code, let message): "Discord closed the connection (\(code.map(String.init) ?? "?")): \(message ?? "-")"
+        case .server(let code, let message): "Discord error \(code.map(String.init) ?? "?"): \(message)"
+        case .decoding(let what): "Unexpected response: \(what)"
+        }
+    }
+}
+
+// MARK: Wire types
+
+struct Handshake: Encodable { let v = 1; let clientId: String }
+
+struct RPCRequest<Args: Encodable>: Encodable {
+    let cmd: String
+    let args: Args
+    let nonce: String
+}
+
+struct EmptyArgs: Encodable {}
+
+struct RPCEnvelope: Decodable {
+    let cmd: String?
+    let evt: String?
+    let nonce: String?
+}
+
+struct RPCMessage<T: Decodable>: Decodable {
+    let cmd: String?
+    let evt: String?
+    let nonce: String?
+    let data: T?
+}
+
+struct ServerErrorData: Decodable {
+    let code: Int?
+    let message: String?
+}
+
+struct CloseData: Decodable {
+    let code: Int?
+    let message: String?
+}
+
+/// A subscribed event (DISPATCH). Unknown events are passed through, never crash.
+struct RPCEvent: Sendable {
+    let name: String
+    let raw: Data
+}
+
+// MARK: Commands
+
+struct AuthorizeArgs: Encodable { let clientId: String; let scopes: [String] }
+struct AuthorizeData: Decodable { let code: String }
+struct AuthenticateArgs: Encodable { let accessToken: String }
+struct AuthenticateData: Decodable {
+    struct User: Decodable { let id: String; let username: String }
+    let user: User?
+    let scopes: [String]?
+}
+
+struct VoiceSettings: Decodable, Equatable {
+    var mute: Bool?
+    var deaf: Bool?
+}

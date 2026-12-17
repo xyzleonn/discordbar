@@ -1,0 +1,142 @@
+import Foundation
+
+/// Typed RPC client over the IPC socket. Correlates requests by nonce.
+actor RPCClient {
+    nonisolated let events: AsyncStream<RPCEvent>
+    private let eventContinuation: AsyncStream<RPCEvent>.Continuation
+
+    private var connection: SocketConnection?
+    private var readTask: Task<Void, Never>?
+    private var pending: [String: CheckedContinuation<Data, Error>] = [:]
+    private var readyWaiter: CheckedContinuation<Void, Error>?
+
+    init() {
+        let (stream, cont) = AsyncStream.makeStream(of: RPCEvent.self)
+        events = stream
+        eventContinuation = cont
+    }
+
+    var isConnected: Bool { connection != nil }
+
+    func connect(clientID: String) async throws {
+        disconnect()
+        let conn = try SocketConnection.connectToDiscord()
+        connection = conn
+        readTask = Task { [weak self] in
+            do {
+                for try await frame in conn.frames { await self?.handle(frame, from: conn) }
+                await self?.connectionEnded(conn, error: nil)
+            } catch {
+                await self?.connectionEnded(conn, error: error)
+            }
+        }
+        let hs = try Self.encoder.encode(Handshake(clientId: clientID))
+        try conn.send(opcode: Opcode.handshake.rawValue, payload: hs)
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            readyWaiter = cont
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                await self?.readyTimeout()
+            }
+        }
+    }
+
+    func disconnect() {
+        connection?.close()
+        connection = nil
+        readTask?.cancel()
+        readTask = nil
+        failAll(RPCError.notConnected)
+    }
+
+    func request<A: Encodable, R: Decodable>(
+        _ cmd: String, args: A, as type: R.Type, timeout: Duration = .seconds(10)
+    ) async throws -> R {
+        guard let conn = connection else { throw RPCError.notConnected }
+        let nonce = UUID().uuidString
+        let payload = try Self.encoder.encode(RPCRequest(cmd: cmd, args: args, nonce: nonce))
+        let data: Data = try await withCheckedThrowingContinuation { cont in
+            pending[nonce] = cont
+            do {
+                try conn.send(opcode: Opcode.frame.rawValue, payload: payload)
+            } catch {
+                pending.removeValue(forKey: nonce)?.resume(throwing: error)
+                return
+            }
+            Task { [weak self] in
+                try? await Task.sleep(for: timeout)
+                await self?.requestTimeout(nonce)
+            }
+        }
+        guard let value = try Self.decoder.decode(RPCMessage<R>.self, from: data).data else {
+            throw RPCError.decoding("\(cmd) returned no data")
+        }
+        return value
+    }
+
+    // MARK: Internals
+
+    private static let encoder: JSONEncoder = {
+        let e = JSONEncoder(); e.keyEncodingStrategy = .convertToSnakeCase; return e
+    }()
+    private static let decoder: JSONDecoder = {
+        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase; return d
+    }()
+
+    private func handle(_ frame: Frame, from conn: SocketConnection) {
+        guard conn === connection else { return }
+        switch Opcode(rawValue: frame.opcode) {
+        case .ping:
+            try? conn.send(opcode: Opcode.pong.rawValue, payload: frame.payload)
+        case .close:
+            let info = try? Self.decoder.decode(CloseData.self, from: frame.payload)
+            connectionEnded(conn, error: RPCError.closed(code: info?.code, message: info?.message))
+        case .frame:
+            handleMessage(frame.payload)
+        case .handshake, .pong, .none:
+            break // ignore
+        }
+    }
+
+    private func handleMessage(_ payload: Data) {
+        // Malformed JSON or unknown shapes are ignored, never fatal.
+        guard let env = try? Self.decoder.decode(RPCEnvelope.self, from: payload) else { return }
+        if let nonce = env.nonce, let cont = pending.removeValue(forKey: nonce) {
+            if env.evt == "ERROR" {
+                let err = (try? Self.decoder.decode(RPCMessage<ServerErrorData>.self, from: payload))?.data
+                cont.resume(throwing: RPCError.server(code: err?.code, message: err?.message ?? "unknown"))
+            } else {
+                cont.resume(returning: payload)
+            }
+        } else if env.evt == "READY" {
+            readyWaiter?.resume()
+            readyWaiter = nil
+        } else if let evt = env.evt, evt != "ERROR" {
+            eventContinuation.yield(RPCEvent(name: evt, raw: payload))
+        }
+    }
+
+    private func connectionEnded(_ conn: SocketConnection, error: Error?) {
+        guard conn === connection else { return }
+        connection = nil
+        conn.close()
+        failAll(error ?? RPCError.closed(code: nil, message: nil))
+    }
+
+    private func failAll(_ error: Error) {
+        readyWaiter?.resume(throwing: error)
+        readyWaiter = nil
+        let all = pending
+        pending.removeAll()
+        for cont in all.values { cont.resume(throwing: error) }
+    }
+
+    private func requestTimeout(_ nonce: String) {
+        pending.removeValue(forKey: nonce)?.resume(throwing: RPCError.timeout)
+    }
+
+    private func readyTimeout() {
+        readyWaiter?.resume(throwing: RPCError.timeout)
+        readyWaiter = nil
+    }
+}
