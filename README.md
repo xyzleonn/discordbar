@@ -63,7 +63,7 @@ Person kann deine App nicht benutzen.
   Token zu tauschen, es zu erneuern und vorhandene Freigaben einmalig einem Konto zuzuordnen.
 - Beim Kontowechsel nutzt Discord Bar getrennte Freigaben je Discord-Konto und Application ID. Ein noch nicht autorisiertes Konto braucht einmalig eine Freigabe.
 - Pings liegen nur im Arbeitsspeicher (höchstens 50) und gehen beim Beenden verloren.
-- „Account trennen“ in den Einstellungen löscht Secret und alle lokal gespeicherten Freigaben aus dem Schlüsselbund. Die Freigabe bei Discord
+- „Reset Discord Setup“ in den Einstellungen löscht Secret und alle lokal gespeicherten Freigaben aus dem Schlüsselbund. Die Freigabe bei Discord
   bleibt bestehen, widerrufen kannst du sie unter Benutzereinstellungen → Autorisierte Apps.
 
 ## Wie es gebaut ist
