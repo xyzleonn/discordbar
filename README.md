@@ -60,9 +60,10 @@ Person kann deine App nicht benutzen.
 - Client Secret, Access Token und Refresh Token liegen **nur im macOS-Schlüsselbund**. Nie im Code, in Logs, in
   `UserDefaults` oder in Git.
 - Keine Telemetrie. Das Netzwerk wird nur für Discords OAuth-Endpunkt gebraucht, um den Login-Code gegen ein
-  Token zu tauschen und es zu erneuern.
+  Token zu tauschen, es zu erneuern und vorhandene Freigaben einmalig einem Konto zuzuordnen.
+- Beim Kontowechsel nutzt Discord Bar getrennte Freigaben je Discord-Konto und Application ID. Ein noch nicht autorisiertes Konto braucht einmalig eine Freigabe.
 - Pings liegen nur im Arbeitsspeicher (höchstens 50) und gehen beim Beenden verloren.
-- „Account trennen“ in den Einstellungen löscht Secret und Tokens aus dem Schlüsselbund. Die Freigabe bei Discord
+- „Account trennen“ in den Einstellungen löscht Secret und alle lokal gespeicherten Freigaben aus dem Schlüsselbund. Die Freigabe bei Discord
   bleibt bestehen, widerrufen kannst du sie unter Benutzereinstellungen → Autorisierte Apps.
 
 ## Wie es gebaut ist
