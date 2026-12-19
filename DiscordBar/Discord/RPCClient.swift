@@ -8,7 +8,8 @@ actor RPCClient {
     private var connection: SocketConnection?
     private var readTask: Task<Void, Never>?
     private var pending: [String: CheckedContinuation<Data, Error>] = [:]
-    private var readyWaiter: CheckedContinuation<Void, Error>?
+    private var connectedUserID: String?
+    private var readyWaiter: CheckedContinuation<DiscordIdentity, Error>?
     private var disconnectHandler: (@Sendable () -> Void)?
 
     init() {
@@ -24,7 +25,7 @@ actor RPCClient {
         disconnectHandler = handler
     }
 
-    func connect(clientID: String) async throws {
+    func connect(clientID: String) async throws -> DiscordIdentity {
         disconnect()
         let conn = try SocketConnection.connectToDiscord()
         connection = conn
@@ -38,11 +39,11 @@ actor RPCClient {
         }
         let hs = try Self.encoder.encode(Handshake(clientId: clientID))
         try conn.send(opcode: Opcode.handshake.rawValue, payload: hs)
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<DiscordIdentity, Error>) in
             readyWaiter = cont
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(10))
-                await self?.readyTimeout()
+                await self?.readyTimeout(for: conn)
             }
         }
     }
@@ -50,6 +51,7 @@ actor RPCClient {
     func disconnect() {
         connection?.close()
         connection = nil
+        connectedUserID = nil
         readTask?.cancel()
         readTask = nil
         failAll(RPCError.notConnected)
@@ -110,13 +112,13 @@ actor RPCClient {
             let info = try? Self.decoder.decode(CloseData.self, from: frame.payload)
             connectionEnded(conn, error: RPCError.closed(code: info?.code, message: info?.message))
         case .frame:
-            handleMessage(frame.payload)
+            handleMessage(frame.payload, from: conn)
         case .handshake, .pong, .none:
             break // ignore
         }
     }
 
-    private func handleMessage(_ payload: Data) {
+    private func handleMessage(_ payload: Data, from conn: SocketConnection) {
         // Malformed JSON or unknown shapes are ignored, never fatal.
         guard let env = try? Self.decoder.decode(RPCEnvelope.self, from: payload) else { return }
         if let nonce = env.nonce, let cont = pending.removeValue(forKey: nonce) {
@@ -127,8 +129,21 @@ actor RPCClient {
                 cont.resume(returning: payload)
             }
         } else if env.evt == "READY" {
-            readyWaiter?.resume()
+            guard let waiter = readyWaiter else { return }
             readyWaiter = nil
+            if let user = (try? Self.decoder.decode(RPCMessage<ReadyData>.self, from: payload))?.data?.user,
+               Credentials.isValidClientID(user.id) {
+                connectedUserID = user.id
+                waiter.resume(returning: user)
+            } else {
+                waiter.resume(throwing: RPCError.decoding("READY did not identify a Discord account"))
+            }
+        } else if env.evt == RPCEventName.currentUserUpdate {
+            if let activeID = connectedUserID,
+               let newID = (try? Self.decoder.decode(RPCMessage<DiscordIdentity>.self, from: payload))?.data?.id,
+               Credentials.isValidClientID(newID), newID != activeID {
+                connectionEnded(conn, error: AuthError.accountChanged)
+            }
         } else if let evt = env.evt, evt != "ERROR" {
             eventContinuation.yield(RPCEvent(name: evt, raw: payload))
         }
@@ -137,6 +152,7 @@ actor RPCClient {
     private func connectionEnded(_ conn: SocketConnection, error: Error?) {
         guard conn === connection else { return }
         connection = nil
+        connectedUserID = nil
         conn.close()
         failAll(error ?? RPCError.closed(code: nil, message: nil))
         disconnectHandler?()
@@ -154,7 +170,8 @@ actor RPCClient {
         pending.removeValue(forKey: nonce)?.resume(throwing: RPCError.timeout)
     }
 
-    private func readyTimeout() {
+    private func readyTimeout(for conn: SocketConnection) {
+        guard conn === connection else { return }
         readyWaiter?.resume(throwing: RPCError.timeout)
         readyWaiter = nil
     }

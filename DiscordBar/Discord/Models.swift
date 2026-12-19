@@ -71,12 +71,16 @@ struct RPCEvent: Sendable {
 
 // MARK: Commands
 
+struct DiscordIdentity: Decodable, Equatable, Sendable {
+    let id: String
+    let username: String?
+}
+struct ReadyData: Decodable { let user: DiscordIdentity? }
 struct AuthorizeArgs: Encodable { let clientId: String; let scopes: [String] }
 struct AuthorizeData: Decodable { let code: String }
 struct AuthenticateArgs: Encodable { let accessToken: String }
 struct AuthenticateData: Decodable {
-    struct User: Decodable { let id: String; let username: String }
-    let user: User?
+    let user: DiscordIdentity?
     let scopes: [String]?
 }
 
@@ -99,6 +103,7 @@ enum RPCEventName {
     static let voiceSettingsUpdate = "VOICE_SETTINGS_UPDATE"
     static let voiceChannelSelect = "VOICE_CHANNEL_SELECT"
     static let notificationCreate = "NOTIFICATION_CREATE"
+    static let currentUserUpdate = "CURRENT_USER_UPDATE"
 }
 
 // MARK: Voice control commands

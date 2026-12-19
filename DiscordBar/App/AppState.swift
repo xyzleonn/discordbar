@@ -147,6 +147,8 @@ final class AppState {
                 logger.info("connection lost, reconnecting")
             } catch {
                 if Task.isCancelled { return }
+                await rpc.disconnect()
+                if Task.isCancelled { return }
                 logger.error("connect failed: \(error.localizedDescription, privacy: .public)")
                 switch RetryPolicy.decide(error) {
                 case .fatal(let phase):
@@ -163,15 +165,23 @@ final class AppState {
 
     private func connectOnce() async throws {
         logger.info("connecting")
-        try await rpc.connect(clientID: clientID)
-        let name = try await auth.authenticate(rpc: rpc, clientID: clientID) { line in
+        let applicationID = clientID
+        let identity = try await rpc.connect(clientID: applicationID)
+        let name = try await auth.authenticate(rpc: rpc, identity: identity, clientID: applicationID) { line in
             logger.info("auth: \(line, privacy: .public)")
         }
+        try Task.checkCancellation()
         logger.info("authenticated as \(name, privacy: .private)")
         eventTask?.cancel()
         let events = rpc.events
         eventTask = Task { [weak self] in
             for await event in events { await self?.handle(event) }
+        }
+        // Some Discord builds keep the socket open on a user change.
+        do {
+            try await rpc.subscribe(RPCEventName.currentUserUpdate)
+        } catch RPCError.server {
+            // Older clients may not expose this event; socket disconnect still triggers reconnect.
         }
         try await rpc.subscribe(RPCEventName.voiceSettingsUpdate)
         try await rpc.subscribe(RPCEventName.voiceChannelSelect)

@@ -28,7 +28,7 @@ enum RetryPolicy {
             return .retry(.discordNotRunning)
         case AuthError.missingSecret:
             return .fatal(.notConfigured)
-        case AuthError.token(let status, _) where (400..<500).contains(status):
+        case AuthError.token(let status, _) where (400..<500).contains(status) && status != 429:
             // Bad secret, revoked grant: retrying cannot help.
             return .fatal(.error(error.localizedDescription))
         case RPCError.closed(let code, _) where code != nil:

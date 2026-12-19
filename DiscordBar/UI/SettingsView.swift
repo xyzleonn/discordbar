@@ -31,15 +31,15 @@ struct SettingsView: View {
             Divider()
 
             if confirmDisconnect {
-                Text("This deletes the client secret and tokens from your Keychain.")
+                Text("This removes the client secret and every saved Discord authorization from your Keychain.")
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
                     .fixedSize(horizontal: false, vertical: true)
-                MenuRow(title: "Disconnect Account", systemImage: "person.crop.circle.badge.xmark", destructive: true) {
+                MenuRow(title: "Reset Discord Setup", systemImage: "person.crop.circle.badge.xmark", destructive: true) {
                     Task { await state.disconnectAccount() }
                 }
                 MenuRow(title: "Cancel", systemImage: "xmark") { confirmDisconnect = false }
             } else {
-                MenuRow(title: "Disconnect Account…", systemImage: "person.crop.circle.badge.xmark", destructive: true) {
+                MenuRow(title: "Reset Discord Setup…", systemImage: "person.crop.circle.badge.xmark", destructive: true) {
                     confirmDisconnect = true
                 }
             }
