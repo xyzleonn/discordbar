@@ -3,6 +3,10 @@ name: Publish Discord Bar
 on:
   push:
     tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'DiscordBar.xcodeproj/project.pbxproj'
 
 permissions:
   contents: read
@@ -20,19 +24,21 @@ jobs:
         with:
           persist-credentials: false
       - name: Validate release version
+        id: version
         env:
-          TAG: ${{ github.ref_name }}
+          REF_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           project=DiscordBar.xcodeproj/project.pbxproj
           version=$(sed -nE 's/^[[:space:]]*MARKETING_VERSION = ([0-9.]+);$/\1/p' "$project" | sort -u)
-          test "$TAG" = "v$version"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -z "$REF_TAG" || test "$REF_TAG" = "v$version"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
       - name: Test Discord Bar on macOS
         run: xcodebuild -project DiscordBar.xcodeproj -scheme DiscordBar -destination 'platform=macOS,arch=arm64' -derivedDataPath test-build CODE_SIGNING_ALLOWED=NO test
       - name: Build, ad-hoc sign and package Universal app
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
           xcodebuild -project DiscordBar.xcodeproj -scheme DiscordBar -configuration Release -destination 'generic/platform=macOS' -derivedDataPath release-build ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
@@ -51,6 +57,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: package
     runs-on: ubuntu-latest
     permissions:
