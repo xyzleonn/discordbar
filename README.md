@@ -2,7 +2,7 @@
 
 <img src="docs/img/banner.png" alt="DiscordBar: dein Discord-Call in der Menüleiste" width="1000">
 
-[**Selbst bauen ↓**](#bauen)
+[**Download ↓**](https://github.com/xyzleonn/discordbar/releases/latest) · [**Selbst bauen ↓**](#bauen)
 
 <p>
   <img src="https://img.shields.io/badge/Swift-0e1521?style=flat-square&logo=swift&logoColor=white" alt="Swift">
@@ -38,7 +38,7 @@ open build/Build/Products/Debug/DiscordBar.app
 
 Zeigt `xcode-select` auf die Command Line Tools, setz vorher
 `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. Die Tests laufen mit `xcodebuild … test`.
-Die App ist nicht signiert oder notarisiert, es gibt also keinen fertigen Download.
+Das ZIP unter [Releases](https://github.com/xyzleonn/discordbar/releases) enthält den macOS-Build für Apple Silicon und Intel. Der Build ist ad-hoc signiert, aber nicht von Apple notarisiert.
 
 ## Einrichten
 
@@ -89,8 +89,8 @@ aufwacht. Im Leerlauf liegt die CPU bei etwa 0 %.
 - **Unsignierte Builds sind beim Schlüsselbund langsam.** Ohne stabile Signatur dauert der erste Zugriff nach dem
   Start einige Sekunden, und macOS fragt nach jedem Neubau erneut nach. Mit deinem Team in Xcode ist das weg.
 - „Beim Login starten“ klappt bei unsignierten Builds womöglich nicht.
-- Nicht in v1: Nachrichten beantworten, Video und Bildschirmfreigabe, Lautstärkeregler, globale Hotkeys, mehrere
-  Konten, Linux und Windows.
+- Nicht in v1: Nachrichten beantworten, Video und Bildschirmfreigabe, Lautstärkeregler, globale Hotkeys, parallele
+  Sitzungen mit mehreren Konten, Linux und Windows.
 
 ## Disclaimer
 

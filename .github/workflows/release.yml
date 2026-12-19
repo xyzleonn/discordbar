@@ -1,0 +1,82 @@
+name: Publish Discord Bar
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'DiscordBar.xcodeproj/project.pbxproj'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: discordbar-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release version
+        id: version
+        env:
+          REF_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          set -euo pipefail
+          project=DiscordBar.xcodeproj/project.pbxproj
+          version=$(sed -nE 's/^[[:space:]]*MARKETING_VERSION = ([0-9.]+);$/\1/p' "$project" | sort -u)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -z "$REF_TAG" || test "$REF_TAG" = "v$version"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+      - name: Test Discord Bar on macOS
+        run: xcodebuild -project DiscordBar.xcodeproj -scheme DiscordBar -destination 'platform=macOS,arch=arm64' -derivedDataPath test-build CODE_SIGNING_ALLOWED=NO test
+      - name: Build, ad-hoc sign and package Universal app
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          xcodebuild -project DiscordBar.xcodeproj -scheme DiscordBar -configuration Release -destination 'generic/platform=macOS' -derivedDataPath release-build ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
+          app=release-build/Build/Products/Release/DiscordBar.app
+          lipo "$app/Contents/MacOS/DiscordBar" -verify_arch arm64 x86_64
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          mkdir -p dist
+          archive="DiscordBar-$TAG-macOS-universal.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "dist/$archive"
+          (cd dist && shasum -a 256 "$archive" > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: discordbar-macos
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: discordbar-macos
+          path: dist
+      - name: Publish download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --repo "$REPO" --title "Discord Bar $TAG" --generate-notes
+          fi
