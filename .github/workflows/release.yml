@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           xcodebuild -project DiscordBar.xcodeproj -scheme DiscordBar -configuration Release -destination 'generic/platform=macOS' -derivedDataPath release-build ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
           app=release-build/Build/Products/Release/DiscordBar.app
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/DiscordBar"
+          lipo "$app/Contents/MacOS/DiscordBar" -verify_arch arm64 x86_64
           codesign --force --sign - "$app"
           codesign --verify --strict "$app"
           mkdir -p dist
