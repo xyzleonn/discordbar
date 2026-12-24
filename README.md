@@ -86,9 +86,10 @@ aufwacht. Im Leerlauf liegt die CPU bei etwa 0 %.
   Chat offen ist, schickt Discord kein Ereignis. Einen Verlauf von vor dem App-Start gibt es nicht.
 - **Voice-Einstellungen sind exklusiv.** Ändert DiscordBar Mute oder Deafen, sperrt Discord das für andere
   RPC-Apps und kann die vorigen Werte beim Trennen wiederherstellen.
-- **Unsignierte Builds sind beim Schlüsselbund langsam.** Ohne stabile Signatur dauert der erste Zugriff nach dem
-  Start einige Sekunden, und macOS fragt nach jedem Neubau erneut nach. Mit deinem Team in Xcode ist das weg.
-- „Beim Login starten“ klappt bei unsignierten Builds womöglich nicht.
+- **Ad-hoc signierte und unsignierte Builds sind beim Schlüsselbund langsam.** Ohne stabile Signatur dauert der erste
+  Zugriff nach dem Start einige Sekunden, und macOS fragt nach jedem Neubau erneut nach. Mit deinem Team in Xcode ist
+  das weg.
+- „Beim Login starten“ klappt bei ad-hoc signierten oder unsignierten Builds womöglich nicht.
 - Nicht in v1: Nachrichten beantworten, Video und Bildschirmfreigabe, Lautstärkeregler, globale Hotkeys, parallele
   Sitzungen mit mehreren Konten, Linux und Windows.
 
